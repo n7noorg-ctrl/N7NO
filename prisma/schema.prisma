@@ -1,0 +1,192 @@
+// Nahnu Foundation: website content, event registrations and staff accounts.
+// Bilingual text is stored as JSON objects of the form { "ar": "...", "en": "..." }.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Kind {
+  news
+  programs
+  events
+  publications
+  pages
+}
+
+enum Status {
+  draft
+  scheduled
+  published
+  archived
+}
+
+enum RegistrationStatus {
+  confirmed
+  cancelled
+}
+
+enum RegistrationSource {
+  web
+  admin
+}
+
+enum MediaKind {
+  image
+  file
+}
+
+model User {
+  id                String          @id @default(cuid())
+  name              String
+  email             String          @unique
+  passwordHash      String
+  active            Boolean         @default(true)
+  passwordChangedAt DateTime        @default(now())
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  sessions          Session[]
+  resets            PasswordReset[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  /// SHA-256 of the cookie token; the token itself is never stored.
+  tokenHash  String   @unique
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+  ip         String   @default("")
+  userAgent  String   @default("")
+
+  @@index([userId])
+}
+
+model PasswordReset {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Fixed-window counters for login, password reset and registration limits.
+model RateLimit {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+}
+
+model Media {
+  id        String    @id @default(cuid())
+  kind      MediaKind
+  name      String
+  /// Storage key: Cloudinary public id, or a local file name in development.
+  storageId String
+  url       String
+  mime      String    @default("")
+  bytes     Int       @default(0)
+  width     Int?
+  height    Int?
+  alt       Json      @default("{\"ar\":\"\",\"en\":\"\"}")
+  createdAt DateTime  @default(now())
+  images    Item[]    @relation("ItemImage")
+  files     Item[]    @relation("ItemFile")
+}
+
+model Item {
+  id        String   @id @default(cuid())
+  kind      Kind
+  slug      String
+  title     Json
+  summary   Json     @default("{\"ar\":\"\",\"en\":\"\"}")
+  /// Rich text per language: { "ar": <doc>, "en": <doc> }.
+  body      Json     @default("{\"ar\":null,\"en\":null}")
+  category  Json     @default("{\"ar\":\"\",\"en\":\"\"}")
+  imageId   String?
+  image     Media?   @relation("ItemImage", fields: [imageId], references: [id], onDelete: Restrict)
+  status    Status   @default(draft)
+  /// Shown first in the homepage sections.
+  featured  Boolean  @default(false)
+  publishAt DateTime?
+  /// Status to return to when restored from the archive.
+  archivedFrom Status?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Events
+  startsAt         DateTime?
+  endsAt           DateTime?
+  venue            Json?
+  onlineUrl        String?
+  capacity         Int?
+  deadline         DateTime?
+  registrationOpen Boolean   @default(true)
+  /// Custom registration fields, in order.
+  fields           Json      @default("[]")
+
+  // Publications
+  fileId String?
+  file   Media?  @relation("ItemFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  registrations Registration[]
+
+  @@unique([kind, slug])
+  @@index([kind, status])
+}
+
+model Participant {
+  id            String         @id @default(cuid())
+  name          String
+  /// Digits only, up to 15. Unique: one person per phone number.
+  phone         String         @unique
+  createdAt     DateTime       @default(now())
+  registrations Registration[]
+}
+
+model Registration {
+  id            String             @id @default(cuid())
+  eventId       String
+  event         Item               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  participantId String
+  participant   Participant        @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  answers       Json               @default("{}")
+  status        RegistrationStatus @default(confirmed)
+  source        RegistrationSource @default(web)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  // A partial unique index (one confirmed registration per person per event)
+  // is added in the first migration's SQL.
+  @@index([eventId, status])
+  @@index([participantId])
+}
+
+/// One row (id = 1) holding the site-wide settings and editable page content.
+model Setting {
+  id        Int      @id @default(1)
+  data      Json
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id       String   @id @default(cuid())
+  at       DateTime @default(now())
+  userId   String?
+  userName String   @default("")
+  action   String
+  target   String   @default("")
+  ip       String   @default("")
+
+  @@index([at])
+}
